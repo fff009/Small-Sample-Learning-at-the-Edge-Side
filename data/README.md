@@ -1,6 +1,7 @@
 # 数据集说明
 
-数据集图片不提交到 Git，只提交划分文件和说明文件。
+数据集图片不提交到 Git，只提交划分文件和说明文件。`data/*.tgz` 等压缩包同样被忽略，
+数据集保留在本机即可，不会进入提交。
 
 ## CUB-200-2011（主数据集）
 
@@ -35,7 +36,10 @@ data/splits/cub200/
 - 划分文件每行是一个全局类别 ID 或 `classes.txt` 中的类别名称，`#` 开头为注释。
 - 图像统一预处理为 RGB 三通道、`84 × 84`、float32，使用 ImageNet 均值方差归一化。
 - 同一测试图像重复加载结果完全一致，测试阶段不做随机增强。
-- episode 内标签重新编号为 `0..N-1`，原始全局 ID 通过 `SpeciesCatalog` 还原。
+- `Dataset.labels()` 与 `Batch.labels` 使用全局物种 ID（CUB 为 `1..200`），`numClasses()` 是类别数量而非标签上界，类别 200 合法。
+- Episode 内标签重新编号为 `0..N-1`，由 `Episode.supportLabels(kShot)` 和 `Episode.queryLabels(qQuery)` 生成；Pipeline 不得直接把 `Batch.labels` 当作 Episode 标签。
+- base 训练需要把全局物种 ID 映射为连续的分类器下标 `0..C-1`。
+- 按物种统计准确率时，必须用 `Evaluator` 接收 `datasetLabels` 的重载先还原全局物种 ID，不能跨 Episode 直接汇总临时标签。
 
 ## mini-ImageNet（通用备选）
 
