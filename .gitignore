@@ -11,6 +11,9 @@ out/
 # Local data and models
 data/raw/
 data/processed/
+data/CUB_200_2011/
+data/*.tgz
+*.tgz
 checkpoints/
 cache/
 *.pt

@@ -1,0 +1,34 @@
+# CUB-200-2011 val 划分：30 类
+# 由 classes.txt 生成，按全局类别 ID 升序，共 30 类。
+# 每行格式：类别ID  # 类别名称；base/val/test 三个文件互不重叠。
+# 仅用于模型选择与超参数确认，不参与 test 评测。
+121  # 121.Grasshopper_Sparrow
+122  # 122.Harris_Sparrow
+123  # 123.Henslow_Sparrow
+124  # 124.Le_Conte_Sparrow
+125  # 125.Lincoln_Sparrow
+126  # 126.Nelson_Sharp_tailed_Sparrow
+127  # 127.Savannah_Sparrow
+128  # 128.Seaside_Sparrow
+129  # 129.Song_Sparrow
+130  # 130.Tree_Sparrow
+131  # 131.Vesper_Sparrow
+132  # 132.White_crowned_Sparrow
+133  # 133.White_throated_Sparrow
+134  # 134.Cape_Glossy_Starling
+135  # 135.Bank_Swallow
+136  # 136.Barn_Swallow
+137  # 137.Cliff_Swallow
+138  # 138.Tree_Swallow
+139  # 139.Scarlet_Tanager
+140  # 140.Summer_Tanager
+141  # 141.Artic_Tern
+142  # 142.Black_Tern
+143  # 143.Caspian_Tern
+144  # 144.Common_Tern
+145  # 145.Elegant_Tern
+146  # 146.Forsters_Tern
+147  # 147.Least_Tern
+148  # 148.Green_tailed_Towhee
+149  # 149.Brown_Thrasher
+150  # 150.Sage_Thrasher

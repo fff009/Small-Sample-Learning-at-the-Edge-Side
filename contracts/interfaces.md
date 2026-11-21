@@ -10,8 +10,10 @@
 - support 特征：`[N * K, D]`。
 - query 特征：`[N * Q, D]`。
 - 特征维度 `D` 由 `Embedder.dim()` 获取，不允许写死。
-- 标签使用 episode 内编号 `0..N-1`，不使用原始数据集的全局类别编号。
-- support 默认按类别依次排列；具体排列由 `EpisodeSampler` 和 `Batch` 保证。
+- 数据集标签：`Dataset.labels()` 和 `Batch.labels` 使用数据集全局标签（CUB 为 1..200 的全局物种 ID），用于定位样本；`numClasses` 是类别数量，不是标签上界。
+- Episode 标签：support/query 进入 Pipeline 后使用 episode 内编号 `0..N-1`，由 `Episode.supportLabels(kShot)` 和 `Episode.queryLabels(qQuery)` 生成。禁止把 `Batch.labels` 直接当作 episode 标签。
+- base 训练：必须把全局物种 ID 映射为连续的分类器下标 `0..C-1`，不能直接把 1..200 当作 120 类分类器的输出下标。
+- support 默认按类别依次排列，由 `EpisodeSampler` 保证。
 
 ## 3. 核心接口
 
@@ -51,6 +53,7 @@ public interface EpisodeEngine {
 ## 6. 实验与输出
 
 - 所有实验保留 way、shot、episodes、seed、模型配置和代码版本。
+- 按物种统计准确率或混淆矩阵时，必须先把 episode 临时标签还原为全局物种 ID（使用 `Episode` 的 support 下标 + `Dataset.labels()`，或 `Evaluator` 接收 `datasetLabels` 的重载），不能跨 episode 直接汇总临时标签。
 - 结果文件由程序生成，禁止手工把 mock 数据改为真实结果。
 - `mocks/` 只用于前端和接口测试，不得进入真实实验统计。
 - 公共接口变更必须全组确认后单独提交。
