@@ -1,0 +1,13 @@
+{
+  "mock": true,
+  "method": "calibrate",
+  "stage": "after",
+  "points": [
+    {"x":-1.2,"y":0.4,"kind":"support","label":0},
+    {"x":-0.9,"y":0.7,"kind":"query","label":0},
+    {"x":-1.1,"y":0.5,"kind":"prototype","label":0},
+    {"x":1.0,"y":-0.5,"kind":"support","label":1},
+    {"x":0.8,"y":-0.2,"kind":"query","label":1},
+    {"x":0.9,"y":-0.4,"kind":"prototype","label":1}
+  ]
+}

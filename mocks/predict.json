@@ -1,0 +1,11 @@
+{
+  "mock": true,
+  "predictedClass": 2,
+  "trueClass": 2,
+  "probabilities": [0.03, 0.08, 0.71, 0.11, 0.07],
+  "distances": [4.21, 3.77, 1.02, 3.15, 3.92],
+  "latencyMs": 38.5,
+  "calibrationEnabled": true,
+  "adaptiveEnabled": false,
+  "transductive": false
+}

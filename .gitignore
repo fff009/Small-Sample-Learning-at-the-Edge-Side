@@ -1,0 +1,35 @@
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# Build
+target/
+build/
+out/
+
+# Local data and models
+data/raw/
+data/processed/
+checkpoints/
+cache/
+*.pt
+*.pth
+*.onnx
+
+# Experiment outputs
+results/raw/*
+results/tables/*
+results/figures/*
+!results/raw/.gitkeep
+!results/tables/.gitkeep
+!results/figures/.gitkeep
+
+# Frontend
+web/node_modules/
+web/dist/
+
+# OS and logs
+.DS_Store
+Thumbs.db
+*.log

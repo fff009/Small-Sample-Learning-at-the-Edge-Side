@@ -1,0 +1,9 @@
+{
+  "mock": true,
+  "results": [
+    {"method":"baseline","shot":1,"seed":42,"episodes":200,"accuracyMean":0.50,"accuracyCi95":0.03,"shiftBefore":1.20,"shiftAfter":1.20},
+    {"method":"calibrate","shot":1,"seed":42,"episodes":200,"accuracyMean":0.54,"accuracyCi95":0.03,"shiftBefore":1.20,"shiftAfter":0.72},
+    {"method":"calibrate_align","shot":1,"seed":42,"episodes":200,"accuracyMean":0.56,"accuracyCi95":0.03,"shiftBefore":1.20,"shiftAfter":0.65},
+    {"method":"adaptive","shot":1,"seed":42,"episodes":200,"accuracyMean":0.58,"accuracyCi95":0.03,"shiftBefore":1.20,"shiftAfter":0.65}
+  ]
+}

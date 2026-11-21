@@ -1,0 +1,8 @@
+{
+  "mock": true,
+  "curves": [
+    {"method":"calibrate_align","epoch":1,"trainLoss":1.60,"trainAccuracy":0.25},
+    {"method":"calibrate_align","epoch":2,"trainLoss":1.20,"trainAccuracy":0.43},
+    {"method":"calibrate_align","epoch":3,"trainLoss":0.90,"trainAccuracy":0.58}
+  ]
+}

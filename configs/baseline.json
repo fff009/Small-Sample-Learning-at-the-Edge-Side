@@ -1,0 +1,14 @@
+{
+  "method": "baseline",
+  "nWay": 5,
+  "kShot": 1,
+  "qQuery": 1,
+  "episodes": 200,
+  "seed": 42,
+  "calibrationEnabled": false,
+  "alpha": 0.7,
+  "alignLambda": 0.0,
+  "tau": 0.9,
+  "nIter": 0,
+  "adaptiveEnabled": false
+}
