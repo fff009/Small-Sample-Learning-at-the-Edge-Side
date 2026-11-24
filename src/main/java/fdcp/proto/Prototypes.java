@@ -1,41 +1,67 @@
 package fdcp.proto;
 
 import ai.djl.ndarray.NDArray;
-import ai.djl.ndarray.NDList;
 import ai.djl.ndarray.types.Shape;
+import ai.djl.ndarray.NDManager;
 
 /** 成员 4：类别均值原型与欧氏距离 logits。 */
 public final class Prototypes {
     private Prototypes() {}
 
     public static NDArray build(NDArray zs, int[] labels, int nWay) {
-        long dim = zs.getShape().get(1);
-        NDList means = new NDList();
+        int dim = (int) zs.getShape().get(1);
+        float[][] protoData = new float[nWay][dim];
 
+        // 1. 在 Java 内存里累加并求均值
         for (int c = 0; c < nWay; c++) {
-            NDList classFeats = new NDList();
+            float[] sum = new float[dim];
+            int count = 0;
+
             for (int i = 0; i < labels.length; i++) {
                 if (labels[i] == c) {
-                    classFeats.add(zs.get(i));
+                    // 直接读取 feature 的每一个 float
+                    for (int d = 0; d < dim; d++) {
+                        sum[d] += zs.get(i).getFloat(d);
+                    }
+                    count++;
                 }
             }
-            // 取平均得到当前类别的原型 [D]
-            NDArray mean = NDArray.concat(classFeats.toArray(new NDArray[0]), 0).mean(0);
-            means.add(mean);
+
+            // 计算均值
+            if (count > 0) {
+                for (int d = 0; d < dim; d++) {
+                    protoData[c][d] = sum[d] / count;
+                }
+            }
         }
-        // 组装成 [N, D]
-        return NDArray.stack(means.toArray(new NDArray[0]), 0);
+
+        // 2. 用 NDManager 直接创建 NDArray 返回
+        NDManager manager = zs.getManager();
+        return manager.create(protoData);
     }
 
     public static NDArray logits(NDArray zq, NDArray prototypes, double scale) {
-        // zq: [Q, D], prototypes: [N, D]
-        NDArray zqExpanded = zq.expandDims(1); // [Q, 1, D]
-        NDArray protoExpanded = prototypes.expandDims(0); // [1, N, D]
+        int qCount = (int) zq.getShape().get(0);
+        int nWay = (int) prototypes.getShape().get(0);
+        int dim = (int) zq.getShape().get(1);
 
-        NDArray diff = zqExpanded.sub(protoExpanded); // [Q, N, D]
-        NDArray distSq = diff.pow(2).sum(new int[]{2}); // [Q, N]
+        float[][] logitsData = new float[qCount][nWay];
 
-        // 返回负的欧氏距离平方乘以 scale
-        return distSq.mul(-scale);
+        // 1. 在 Java 内存里手动算欧氏距离
+        for (int i = 0; i < qCount; i++) {
+            for (int c = 0; c < nWay; c++) {
+                float distSq = 0.0f;
+                for (int d = 0; d < dim; d++) {
+                    float diff = zq.get(i).getFloat(d) - prototypes.get(c).getFloat(d);
+                    distSq += diff * diff;
+                }
+                // 取负号并乘以 scale
+                logitsData[i][c] = (float) (-distSq * scale);
+            }
+        }
+
+        // 2. 用 NDManager 直接创建 NDArray 返回
+        NDManager manager = zq.getManager();
+        return manager.create(logitsData);
     }
 }

@@ -3,6 +3,7 @@ package fdcp.proto;
 import ai.djl.ndarray.NDArray;
 import fdcp.common.EpisodeResult;
 import fdcp.common.RunConfig;
+import java.util.Arrays;
 
 /** 成员 4：无校准、无对齐、无自适应的 ProtoNet Baseline。 */
 public final class BaselineRunner implements EpisodeEngine {
@@ -16,23 +17,44 @@ public final class BaselineRunner implements EpisodeEngine {
         // 2. 算 logits [Q, N]
         NDArray logits = Prototypes.logits(zq, prototypes, 10.0);
 
-        // 3. 算概率 [Q, N]
-        NDArray expLogits = logits.exp();
-        NDArray probabilities = expLogits.div(expLogits.sum(1).expandDims(1));
+        int qCount = (int) zq.getShape().get(0);
 
-        // 4. 预测 [Q]
-        NDArray predicted = logits.argMax(1);
+        // 3. 取出第一个 Query 的结果 (为了适配契约只返回单个 EpisodeResult)
+        // 直接在 Java 层做 Softmax 和 ArgMax 计算，绕开 API 限制
+        float maxLogit = -Float.MAX_VALUE;
+        for (int j = 0; j < nWay; j++) {
+            float val = logits.get(0).getFloat(j);
+            if (val > maxLogit) maxLogit = val;
+        }
 
-        // 5. 距离还原 [Q, N]
-        NDArray distances = logits.mul(-1.0 / 10.0);
+        float sumExp = 0.0f;
+        float maxProb = -1.0f;
+        int predClass = -1;
+        double[] probs = new double[nWay];
+        double[] dists = new double[nWay];
 
-        // 6. 组装返回结果（这里取 batch 的第一个 Query）
-        int predClass = predicted.getInt(0);
+        // 先算分母
+        for (int j = 0; j < nWay; j++) {
+            probs[j] = Math.exp(logits.get(0).getFloat(j) - maxLogit);
+            sumExp += probs[j];
+        }
+
+        // 再算概率并找最大值
+        for (int j = 0; j < nWay; j++) {
+            probs[j] /= sumExp;
+            if (probs[j] > maxProb) {
+                maxProb = (float) probs[j];
+                predClass = j;
+            }
+            // 距离是 logits 除以 -scale (这里是 10.0)
+            dists[j] = -logits.get(0).getFloat(j) / 10.0;
+        }
+
         int trueClass = yq.length > 0 ? yq[0] : -1;
 
-        // 取出第 0 个 query 的概率和距离数组
-        double[] probs = probabilities.get(0).toDoubleArray();
-        double[] dists = distances.get(0).toDoubleArray();
+        // 清理临时变量
+        prototypes.close();
+        logits.close();
 
         return new EpisodeResult(predClass, trueClass, probs, dists, 0.0, false);
     }

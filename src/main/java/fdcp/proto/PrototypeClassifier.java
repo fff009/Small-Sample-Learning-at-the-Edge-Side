@@ -11,4 +11,5 @@ public final class PrototypeClassifier {
         NDArray preds = logits.argMax(1);
         return preds.toIntArray();
     }
+
 }
