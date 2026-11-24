@@ -1,13 +1,17 @@
 package fdcp.app;
 
+import ai.djl.ndarray.NDArray;
 import fdcp.calibrate.Calibrator;
+import fdcp.calibrate.IdentityCalibrator;
 import fdcp.common.EpisodeResult;
 import fdcp.common.EpisodeRunner;
 import fdcp.common.RunConfig;
+import fdcp.data.Batch;
 import fdcp.data.Dataset;
 import fdcp.data.Episode;
 import fdcp.model.Embedder;
 import fdcp.proto.EpisodeEngine;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
@@ -28,7 +32,37 @@ public final class Pipeline implements EpisodeRunner {
 
     @Override
     public List<EpisodeResult> run(Episode episode, RunConfig config) {
-        throw new UnsupportedOperationException("TODO: data -> embedding -> calibration -> prototype -> result");
+        Batch support = dataset.load(episode.supportIdx());
+        Batch query = dataset.load(episode.queryIdx());
+
+        NDArray zs = embedder.embed(support.images, false);
+        NDArray zq = embedder.embed(query.images, false);
+
+        // 校准开关关闭时走 IdentityCalibrator，不做分布对齐
+        boolean useCalibration = config.calibrationEnabled();
+        Calibrator active = useCalibration ? calibrator : new IdentityCalibrator();
+        NDArray[] calibrated = active.calibrate(zs, zq);
+
+        EpisodeResult result = episodeEngine.predict(
+                calibrated[0], support.labels, calibrated[1], query.labels, config);
+
+        if (useCalibration) {
+            // MeanVar 产出新数组，原 zs/zq 与校准结果分别关闭
+            calibrated[0].close();
+            calibrated[1].close();
+            zs.close();
+            zq.close();
+        } else {
+            // Identity 直接返回原数组，只关闭一次
+            zs.close();
+            zq.close();
+        }
+        support.images.close();
+        query.images.close();
+
+        List<EpisodeResult> results = new ArrayList<>();
+        results.add(result);
+        return results;
     }
 
     public void train() {
