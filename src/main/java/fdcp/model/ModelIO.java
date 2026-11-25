@@ -35,6 +35,14 @@ public final class ModelIO {
     private static final String FORMAT_VERSION = "1";
 
     public void save(Embedder model, Path directory) {
+        save(model, directory, 0.0);
+    }
+
+    /** 保存模型，并记录训练阶段实际使用的 alignLambda，防止误用未对齐模型做消融。 */
+    public void save(Embedder model, Path directory, double alignLambda) {
+        if (!Double.isFinite(alignLambda) || alignLambda < 0.0) {
+            throw new IllegalArgumentException("alignLambda must be finite and non-negative");
+        }
         Block block = blockOf(model);
         if (!block.isInitialized()) {
             throw new IllegalStateException(
@@ -50,6 +58,7 @@ public final class ModelIO {
             properties.setProperty("model.formatVersion", FORMAT_VERSION);
             properties.setProperty("model.type", modelTypeOf(model));
             properties.setProperty("model.featureDim", Integer.toString(model.dim()));
+            properties.setProperty("training.alignLambda", Double.toString(alignLambda));
             properties.setProperty("preprocess.resizeMode", resizeModeOf(model));
             properties.setProperty("preprocess.imageSize", Integer.toString(imageSizeOf(model)));
             properties.setProperty("preprocess.mean", joinFloats(meanOf(model)));
@@ -97,6 +106,12 @@ public final class ModelIO {
             manager.close();
             throw e;
         }
+    }
+
+    /** 读取模型训练时的 alignLambda；兼容早期未记录该字段的模型，默认返回 0。 */
+    public double trainingAlignLambda(Path directory) {
+        String value = readProperties(directory).getProperty("training.alignLambda", "0.0");
+        return Double.parseDouble(value);
     }
 
     private static Properties readProperties(Path directory) {

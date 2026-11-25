@@ -3,19 +3,21 @@ package fdcp.model;
 import ai.djl.Model;
 import ai.djl.ndarray.NDArray;
 import ai.djl.ndarray.NDList;
+import ai.djl.ndarray.NDManager;
+import ai.djl.ndarray.index.NDIndex;
 import ai.djl.ndarray.types.DataType;
 import ai.djl.ndarray.types.Shape;
+import ai.djl.nn.AbstractBlock;
 import ai.djl.nn.Block;
-import ai.djl.nn.Blocks;
-import ai.djl.nn.SequentialBlock;
 import ai.djl.nn.core.Linear;
-import ai.djl.nn.pooling.Pool;
 import ai.djl.training.DefaultTrainingConfig;
 import ai.djl.training.GradientCollector;
+import ai.djl.training.ParameterStore;
 import ai.djl.training.Trainer;
 import ai.djl.training.loss.SoftmaxCrossEntropyLoss;
 import ai.djl.training.optimizer.Optimizer;
 import ai.djl.training.tracker.Tracker;
+import ai.djl.util.PairList;
 import fdcp.data.Batch;
 import fdcp.data.Dataset;
 import java.nio.file.Path;
@@ -87,9 +89,19 @@ public final class BasePretrainer implements AutoCloseable {
     }
 
     public void train(Dataset trainSet, int epochs) {
+        train(trainSet, epochs, 0.0);
+    }
+
+    /**
+     * 使用 base 分类交叉熵训练；alignLambda 大于 0 时，追加可反向传播的均值/方差对齐正则。
+     */
+    public void train(Dataset trainSet, int epochs, double alignLambda) {
         Objects.requireNonNull(trainSet, "trainSet");
         if (epochs <= 0) {
             throw new IllegalArgumentException("epochs must be positive");
+        }
+        if (!Double.isFinite(alignLambda) || alignLambda < 0.0) {
+            throw new IllegalArgumentException("alignLambda must be finite and non-negative");
         }
         int[] labels = trainSet.labels();
         if (labels.length == 0) {
@@ -106,7 +118,7 @@ public final class BasePretrainer implements AutoCloseable {
 
         closeResources();
         model = Model.newInstance(MODEL_NAME);
-        model.setBlock(buildTrainableBlock(embedder, numClasses));
+        model.setBlock(new TrainableBlock(blockOf(embedder), numClasses));
         DefaultTrainingConfig trainingConfig =
                 new DefaultTrainingConfig(new SoftmaxCrossEntropyLoss())
                         .optOptimizer(Optimizer.sgd()
@@ -130,7 +142,7 @@ public final class BasePretrainer implements AutoCloseable {
                     continue;
                 }
                 int[] indices = Arrays.copyOfRange(order, start, end);
-                double loss = trainBatch(trainSet, labels, classIds, indices, imageSize);
+                double loss = trainBatch(trainSet, labels, classIds, indices, imageSize, alignLambda);
                 epochLoss += loss;
                 batches++;
                 globalBatch++;
@@ -148,8 +160,14 @@ public final class BasePretrainer implements AutoCloseable {
 
     /** 训练并保存 backbone 参数、模型配置和预处理参数。 */
     public void trainAndSave(Dataset trainSet, int epochs, Path outputDirectory) {
-        train(trainSet, epochs);
-        new ModelIO().save(embedder, outputDirectory);
+        trainAndSave(trainSet, epochs, outputDirectory, 0.0);
+    }
+
+    /** 训练并保存模型，同时在 model.properties 中记录实际使用的 alignLambda。 */
+    public void trainAndSave(Dataset trainSet, int epochs, Path outputDirectory,
+                             double alignLambda) {
+        train(trainSet, epochs, alignLambda);
+        new ModelIO().save(embedder, outputDirectory, alignLambda);
     }
 
     /** 训练后的特征提取器；调用 {@link #close()} 之后参数失效。 */
@@ -163,7 +181,7 @@ public final class BasePretrainer implements AutoCloseable {
     }
 
     private double trainBatch(Dataset trainSet, int[] labels, int[] classIds,
-                              int[] indices, int imageSize) {
+                              int[] indices, int imageSize, double alignLambda) {
         Batch batch = trainSet.load(indices);
         if (batch.images.getShape().dimension() != 4
                 || batch.images.getShape().get(1) != 3
@@ -184,21 +202,39 @@ public final class BasePretrainer implements AutoCloseable {
             groundTruth[i] = classifierLabel;
         }
 
-        try (NDArray images = batch.images;
-             NDArray labelArray = trainer.getManager().create(groundTruth)) {
+        // 输入和本批计算图统一放入独立的子管理器。step 完成后随管理器一次性释放，
+        // 避免数据集/训练器长期管理器持有跨 batch 的 PyTorch 原生资源。
+        try (NDManager batchManager = trainer.getManager().newSubManager();
+             NDArray datasetImages = batch.images;
+             NDArray images = batchManager.create(
+                     datasetImages.toFloatArray(), datasetImages.getShape());
+             NDArray labelArray = batchManager.create(groundTruth)) {
             float lossValue;
             // 前向必须在 GradientCollector 内执行，否则 DJL 不会记录计算图。
             try (GradientCollector collector = trainer.newGradientCollector();
                  NDList output = trainer.forward(new NDList(images))) {
-                NDArray logits = output.singletonOrThrow();
-                try (NDArray target = labelArray.oneHot(classIds.length).toType(DataType.FLOAT32, false);
-                     NDArray loss = logits.logSoftmax(1)
-                             .mul(target)
-                             .sum(new int[]{1})
-                             .mean()
-                             .neg()) {
-                    collector.backward(loss);
-                    lossValue = loss.toFloatArray()[0];
+                NDArray logits = output.get(0);
+                NDArray embeddings = output.get(1);
+                // 每个 DJL 算子都会创建新的本地 NDArray。链式调用产生的中间数组
+                // 也必须逐个关闭，否则长训练会持续占用 native memory。
+                try (NDArray oneHot = labelArray.oneHot(classIds.length);
+                     NDArray target = oneHot.toType(DataType.FLOAT32, false);
+                     NDArray logProbabilities = logits.logSoftmax(1);
+                     NDArray weighted = logProbabilities.mul(target);
+                     NDArray perSampleLoss = weighted.sum(new int[]{1});
+                     NDArray meanLoss = perSampleLoss.mean();
+                     NDArray classificationLoss = meanLoss.neg()) {
+                    if (alignLambda > 0.0) {
+                        try (NDArray alignment = distributionAlignment(embeddings);
+                             NDArray weightedAlignment = alignment.mul((float) alignLambda);
+                             NDArray totalLoss = classificationLoss.add(weightedAlignment)) {
+                            collector.backward(totalLoss);
+                            lossValue = totalLoss.toFloatArray()[0];
+                        }
+                    } else {
+                        collector.backward(classificationLoss);
+                        lossValue = classificationLoss.toFloatArray()[0];
+                    }
                 }
             }
             trainer.step();
@@ -206,12 +242,75 @@ public final class BasePretrainer implements AutoCloseable {
         }
     }
 
-    private static SequentialBlock buildTrainableBlock(Embedder embedder, int numClasses) {
-        return new SequentialBlock()
-                .add(blockOf(embedder))
-                .add(Pool.globalAvgPool2dBlock())
-                .add(Blocks.batchFlattenBlock())
-                .add(Linear.builder().setUnits(numClasses).build());
+    /**
+     * 与 EpisodeLoss 相同的均值/方差对齐项，但完全由 NDArray 运算构成，保留梯度。
+     * 奇数 batch 忽略最后一个样本，保证 support/query 数量一致。
+     */
+    private static NDArray distributionAlignment(NDArray embeddings) {
+        int batch = Math.toIntExact(embeddings.getShape().get(0));
+        int half = batch / 2;
+        int[] batchAxis = {0};
+        NDArray support = embeddings.get(new NDIndex("0:" + half));
+        NDArray query = embeddings.get(new NDIndex(half + ":" + (2 * half)));
+        NDArray meanSupport = support.mean(batchAxis);
+        NDArray meanQuery = query.mean(batchAxis);
+        NDArray meanDiff = meanSupport.sub(meanQuery);
+        NDArray meanTerm = meanDiff.square().sum();
+        NDArray centeredSupport = support.sub(meanSupport);
+        NDArray centeredQuery = query.sub(meanQuery);
+        NDArray varSupport = centeredSupport.square().mean(batchAxis);
+        NDArray varQuery = centeredQuery.square().mean(batchAxis);
+        NDArray varDiff = varSupport.sub(varQuery);
+        NDArray varTerm = varDiff.square().sum();
+        // 本批所有中间量由 batchManager 在 backward/step 后统一释放。
+        return meanTerm.add(varTerm);
+    }
+
+    /** 同一次前向同时返回 base 分类 logits 和全局平均池化后的嵌入。 */
+    private static final class TrainableBlock extends AbstractBlock {
+        private final Block backbone;
+        private final Linear classifier;
+        private final int numClasses;
+
+        private TrainableBlock(Block backbone, int numClasses) {
+            this.backbone = addChildBlock("backbone", backbone);
+            this.classifier = addChildBlock(
+                    "classifier", Linear.builder().setUnits(numClasses).build());
+            this.numClasses = numClasses;
+        }
+
+        @Override
+        protected NDList forwardInternal(ParameterStore parameterStore, NDList inputs,
+                                         boolean training, PairList<String, Object> params) {
+            NDArray featureMap = backbone.forward(parameterStore, inputs, training).singletonOrThrow();
+            NDArray pooledHeight = featureMap.mean(new int[]{2});
+            NDArray embeddings = pooledHeight.mean(new int[]{2});
+            NDArray logits = classifier.forward(
+                    parameterStore, new NDList(embeddings), training).singletonOrThrow();
+            return new NDList(logits, embeddings);
+        }
+
+        @Override
+        protected void initializeChildBlocks(NDManager manager, DataType dataType,
+                                             Shape... inputShapes) {
+            backbone.initialize(manager, dataType, inputShapes);
+            Shape embeddingShape = embeddingShape(backbone.getOutputShapes(inputShapes)[0]);
+            classifier.initialize(manager, dataType, embeddingShape);
+        }
+
+        @Override
+        public Shape[] getOutputShapes(Shape[] inputShapes) {
+            Shape featureMap = backbone.getOutputShapes(inputShapes)[0];
+            Shape embeddingShape = embeddingShape(featureMap);
+            return new Shape[]{new Shape(featureMap.get(0), numClasses), embeddingShape};
+        }
+
+        private static Shape embeddingShape(Shape featureMap) {
+            if (featureMap.dimension() != 4) {
+                throw new IllegalArgumentException("backbone must return [B,C,H,W], got " + featureMap);
+            }
+            return new Shape(featureMap.get(0), featureMap.get(1));
+        }
     }
 
     private static void requireTrainable(Embedder embedder) {

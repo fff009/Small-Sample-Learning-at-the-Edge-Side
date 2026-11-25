@@ -74,6 +74,26 @@ class ModelSmokeTest {
     }
 
     @Test
+    void alignedTrainingRunsBackwardAndPersistsLambda(@TempDir Path directory) {
+        try (SyntheticDataset dataset = new SyntheticDataset(16, 4);
+             NDManager manager = NDManager.newBaseManager();
+             BasePretrainer trainer = new BasePretrainer(
+                     new SimpleConvEmbedder(16), 8, 0.05f, 0.9f, 0.0f, 7L, 0)) {
+            trainer.trainAndSave(dataset, 1, directory, 0.1);
+            assertEquals(0.1, new ModelIO().trainingAlignLambda(directory), 1e-12);
+
+            SimpleConvEmbedder loaded = (SimpleConvEmbedder) new ModelIO().load(directory);
+            try (NDArray features = loaded.embed(deterministicImages(manager), false)) {
+                for (float value : features.toFloatArray()) {
+                    assertTrue(Float.isFinite(value), "aligned training must keep finite features");
+                }
+            } finally {
+                loaded.close();
+            }
+        }
+    }
+
+    @Test
     void featureCacheCopiesRowsAndRejectsMisses() {
         try (NDManager manager = NDManager.newBaseManager();
              FeatureCache cache = new FeatureCache()) {

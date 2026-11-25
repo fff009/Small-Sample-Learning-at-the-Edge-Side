@@ -83,13 +83,16 @@ public final class Cub200Experiment {
         int epochs = options.integer("epochs", 1);
         int batchSize = options.integer("batch-size", BasePretrainer.DEFAULT_BATCH_SIZE);
         float learningRate = (float) options.number("learning-rate", BasePretrainer.DEFAULT_LEARNING_RATE);
+        double alignLambda = options.number("align-lambda", 0.0);
+        System.out.printf("Training epochs=%d batchSize=%d alignLambda=%.4f%n",
+                epochs, batchSize, alignLambda);
         try (Cub200Dataset trainSet = new Cub200Dataset(
                      options.path("cub-root", DEFAULT_CUB_ROOT.toString()),
                      options.path("splits", DEFAULT_SPLITS.toString()), "base");
              BasePretrainer trainer = new BasePretrainer(
                      embedder, batchSize, learningRate, BasePretrainer.DEFAULT_MOMENTUM,
                      BasePretrainer.DEFAULT_WEIGHT_DECAY, options.longValue("seed", 42L), 20)) {
-            trainer.trainAndSave(trainSet, epochs, modelDir);
+            trainer.trainAndSave(trainSet, epochs, modelDir, alignLambda);
         }
         System.out.println("Saved base-trained model: " + modelDir);
     }
@@ -144,6 +147,11 @@ public final class Cub200Experiment {
         Path output = options.path("output", "results/raw");
         int episodeOverride = options.integer("episodes", 0);
         String codeVersion = options.value("code-version", "working-tree");
+        double trainedAlignLambda = new ModelIO().trainingAlignLambda(modelDir);
+        System.out.printf("Model training.alignLambda=%.4f%n", trainedAlignLambda);
+        for (String configName : options.value("configs", DEFAULT_CONFIGS).split(",")) {
+            validateModelAlignment(new Config().load(Path.of(configName.trim())), trainedAlignLambda);
+        }
         Embedder embedder = new ModelIO().load(modelDir);
         List<EvalResult> summaries = new ArrayList<>();
         ResultWriter writer = new ResultWriter();
@@ -180,10 +188,6 @@ public final class Cub200Experiment {
                 System.out.printf("%s shot=%d seed=%d episodes=%d accuracy=%.4f ci95=%.4f%n",
                         method, summary.shot(), summary.seed(), summary.episodes(),
                         summary.accuracyMean(), summary.accuracyCi95());
-                if (config.alignLambda() > 0.0) {
-                    System.out.println("WARNING: alignLambda is not yet used by real episodic training; "
-                            + "do not treat calibrate_align as an independent trained ablation.");
-                }
             }
             writer.writeJsonl(output.resolve("summary.jsonl"), summaries);
             writer.writeCsv(output.resolve("summary.csv"), summaries);
@@ -207,6 +211,24 @@ public final class Cub200Experiment {
         }
         Files.createDirectories(file.toAbsolutePath().getParent());
         Files.writeString(file, csv.toString(), StandardCharsets.UTF_8);
+    }
+
+    private static void validateModelAlignment(RunConfig config, double trainedAlignLambda) {
+        boolean alignAblation = requiresAlignedModel(config);
+        if (alignAblation && Math.abs(config.alignLambda() - trainedAlignLambda) > 1e-9) {
+            throw new IllegalArgumentException(
+                    "calibrate_align requires train --align-lambda " + config.alignLambda()
+                            + ", but model training.alignLambda=" + trainedAlignLambda);
+        }
+        if (!alignAblation && trainedAlignLambda > 0.0) {
+            throw new IllegalArgumentException(
+                    "aligned model is only valid for calibrate_align; use the unaligned model "
+                            + "for baseline/calibrate/adaptive and --configs configs/calibrate_align.json");
+        }
+    }
+
+    private static boolean requiresAlignedModel(RunConfig config) {
+        return config.calibrationEnabled() && !config.adaptiveEnabled() && config.alignLambda() > 0.0;
     }
 
     private static RunConfig withEpisodes(RunConfig config, int episodes) {
@@ -260,7 +282,8 @@ public final class Cub200Experiment {
         System.out.println("""
                 FDCP CUB-200 real-data commands (run from project root):
                   init  --model-dir checkpoints/simpleconv-smoke --backbone simpleconv --dim 32
-                  train --model-dir checkpoints/simpleconv --backbone simpleconv --dim 32 --epochs 1
+                  train --model-dir checkpoints/simpleconv --backbone simpleconv --dim 32 --epochs 1 \
+                        [--align-lambda 0.1]
                   stats --model-dir checkpoints/simpleconv --stats-file cache/base-stats.json [--limit 128]
                   eval  --model-dir checkpoints/simpleconv --stats-file cache/base-stats.json \
                         [--configs configs/baseline.json] [--episodes 2] [--output results/smoke]
@@ -268,9 +291,11 @@ public final class Cub200Experiment {
                 Options:
                   --cub-root data/CUB_200_2011/CUB_200_2011
                   --splits data/splits/cub200
-                  --batch-size 32 --learning-rate 0.1 --seed 42 --code-version <commit>
+                  --batch-size 32 --learning-rate 0.1 --seed 42 --align-lambda 0.0
+                  --code-version <commit>
                   --force allows replacing an existing model directory.
                 init creates random weights for smoke tests only. Formal results require train first.
+                calibrate_align requires a separately trained --align-lambda model and a separate eval.
                 """);
     }
 

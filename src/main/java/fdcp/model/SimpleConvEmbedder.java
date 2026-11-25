@@ -57,10 +57,9 @@ public final class SimpleConvEmbedder implements Embedder, AutoCloseable {
             NDList featureMap = backbone.forward(
                     new ParameterStore(sub, training), new NDList(images), training);
             try (NDList ignored = featureMap) {
-                // DJL 的 NDArray.mean 一次只支持一个轴，这里分两次做全局平均池化。
-                try (NDArray pooled = featureMap.singletonOrThrow()
-                        .mean(new int[]{2})
-                        .mean(new int[]{2})) {
+                // DJL 的 NDArray.mean 一次只支持一个轴；两个中间数组都要关闭。
+                try (NDArray pooledHeight = featureMap.singletonOrThrow().mean(new int[]{2});
+                     NDArray pooled = pooledHeight.mean(new int[]{2})) {
                     return images.getManager().create(pooled.toFloatArray(), pooled.getShape());
                 }
             }

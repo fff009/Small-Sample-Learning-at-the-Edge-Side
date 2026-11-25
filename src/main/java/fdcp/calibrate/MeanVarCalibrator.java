@@ -47,7 +47,9 @@ public final class MeanVarCalibrator implements Calibrator {
         // episode support 经验均值、方差（逐维）
         NDArray muSupport = zs.mean(axis);
         NDArray residual = zs.sub(muSupport);
-        NDArray varSupport = residual.square().mean(axis);
+        NDArray residualSquare = residual.square();
+        NDArray varSupport = residualSquare.mean(axis);
+        residualSquare.close();
         residual.close();
 
         // 与 base 先验混合：μ = α·μ_s + (1-α)·μ_base，v 同理
@@ -64,8 +66,12 @@ public final class MeanVarCalibrator implements Calibrator {
         varBaseOne.close();
 
         // scale = sqrt(v_base + ε) / sqrt(v + ε)
-        NDArray baseStd = varBase.add(eps).sqrt();
-        NDArray varStd = var.add(eps).sqrt();
+        NDArray baseVarWithEps = varBase.add(eps);
+        NDArray baseStd = baseVarWithEps.sqrt();
+        baseVarWithEps.close();
+        NDArray varWithEps = var.add(eps);
+        NDArray varStd = varWithEps.sqrt();
+        varWithEps.close();
         NDArray scale = baseStd.div(varStd);
         baseStd.close();
         varStd.close();
