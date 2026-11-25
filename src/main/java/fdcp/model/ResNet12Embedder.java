@@ -3,7 +3,6 @@ package fdcp.model;
 import ai.djl.ndarray.NDArray;
 import ai.djl.ndarray.NDList;
 import ai.djl.ndarray.NDManager;
-import ai.djl.ndarray.types.DataType;
 import ai.djl.ndarray.types.Shape;
 import ai.djl.nn.Activation;
 import ai.djl.nn.Block;
@@ -22,15 +21,15 @@ import java.util.Objects;
  * 每个 stage 第一个 3×3 卷积 stride=2，shortcut 在通道或分辨率变化时使用 1×1 卷积，
  * 最后做全局平均池化。不额外引入注意力、瓶颈等新模块。
  *
- * <p>输入是 {@code [B,3,84,84]}、取值 {@code [0,1]} 的图像，内部按保存的 mean/std
- * 做逐通道归一化；调用方负责关闭返回的特征。预处理参数由本类持有并交给
- * {@link ModelIO} 写入模型目录，保证训练和推理一致。
+ * <p>输入是 {@code [B,3,84,84]}、已由数据模块完成 ImageNet 均值方差归一化的图像。
+ * 本类不再重复归一化；调用方负责关闭返回的特征。模型目录仍保存预处理参数，
+ * 用于核对训练与推理是否使用同一数据契约。
  */
 public final class ResNet12Embedder implements Embedder, AutoCloseable {
     public static final int FEATURE_DIM = 512;
     public static final int IMAGE_SIZE = 84;
-    /** CUB 采用 bounding_boxes.txt 裁剪鸟体后再缩放；实际裁剪由数据模块执行。 */
-    public static final String RESIZE_MODE = "BBOX_CROP";
+    /** CUB 图像由数据模块直接缩放到 84×84，不归一化两次，也不假设额外 BBOX 裁剪。 */
+    public static final String RESIZE_MODE = "RESIZE_84";
 
     /**
      * 常用 ImageNet 归一化参数，是迁移用的固定超参数，不是在本数据集上统计得到的值。
@@ -64,15 +63,15 @@ public final class ResNet12Embedder implements Embedder, AutoCloseable {
                     "ResNet12Embedder is not initialized; train it or load it first");
         }
         try (NDManager sub = images.getManager().newSubManager(images.getDevice())) {
-            NDArray normalized = normalize(images, sub);
             NDList featureMap = backbone.forward(
-                    new ParameterStore(sub, training), new NDList(normalized), training);
+                    new ParameterStore(sub, training), new NDList(images), training);
             try (NDList ignored = featureMap) {
                 // DJL 的 NDArray.mean 一次只支持一个轴，这里分两次做全局平均池化。
-                NDArray pooled = featureMap.singletonOrThrow()
+                try (NDArray pooled = featureMap.singletonOrThrow()
                         .mean(new int[]{2})
-                        .mean(new int[]{2});
-                return images.getManager().create(pooled.toFloatArray(), pooled.getShape());
+                        .mean(new int[]{2})) {
+                    return images.getManager().create(pooled.toFloatArray(), pooled.getShape());
+                }
             }
         }
     }
@@ -105,18 +104,6 @@ public final class ResNet12Embedder implements Embedder, AutoCloseable {
 
     public String modelType() {
         return "resnet12";
-    }
-
-    /** 按保存的 mean/std 对 {@code [B,3,H,W]} 图像归一化，返回数组由调用方关闭。 */
-    NDArray normalize(NDArray images, NDManager manager) {
-        if (images.getShape().dimension() != 4 || images.getShape().get(1) != 3) {
-            throw new IllegalArgumentException(
-                    "images must be [B,3,H,W], but was " + images.getShape());
-        }
-        try (NDArray mu = manager.create(mean).reshape(1, 3, 1, 1);
-             NDArray sigma = manager.create(std).reshape(1, 3, 1, 1)) {
-            return images.toType(DataType.FLOAT32, false).sub(mu).div(sigma);
-        }
     }
 
     /** 加载模型时由 {@link ModelIO} 传入参数所属的 manager，close 时一并释放。 */

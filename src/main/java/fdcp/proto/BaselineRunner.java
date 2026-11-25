@@ -3,59 +3,62 @@ package fdcp.proto;
 import ai.djl.ndarray.NDArray;
 import fdcp.common.EpisodeResult;
 import fdcp.common.RunConfig;
-import java.util.Arrays;
 
-/** 成员 4：无校准、无对齐、无自适应的 ProtoNet Baseline。 */
+/** ProtoNet Baseline；启用 adaptive 时在分类前执行高置信 query 原型更新。 */
 public final class BaselineRunner implements EpisodeEngine {
+    private static final double SCALE = 10.0;
+
     @Override
     public EpisodeResult predict(NDArray zs, int[] ys, NDArray zq, int[] yq, RunConfig config) {
-        int nWay = config.nWay();
-
-        // 1. 构建原型 [N, D]
-        NDArray prototypes = Prototypes.build(zs, ys, nWay);
-
-        // 2. 算 logits [Q, N]
-        NDArray logits = Prototypes.logits(zq, prototypes, 10.0);
-
-        int qCount = (int) zq.getShape().get(0);
-
-        // 3. 取出第一个 Query 的结果 (为了适配契约只返回单个 EpisodeResult)
-        // 直接在 Java 层做 Softmax 和 ArgMax 计算，绕开 API 限制
-        float maxLogit = -Float.MAX_VALUE;
-        for (int j = 0; j < nWay; j++) {
-            float val = logits.get(0).getFloat(j);
-            if (val > maxLogit) maxLogit = val;
+        if (zq.getShape().get(0) != 1 || yq.length != 1) {
+            throw new IllegalArgumentException(
+                    "EpisodeEngine.predict expects exactly one query; Pipeline must loop over queries");
         }
 
-        float sumExp = 0.0f;
-        float maxProb = -1.0f;
-        int predClass = -1;
-        double[] probs = new double[nWay];
-        double[] dists = new double[nWay];
-
-        // 先算分母
-        for (int j = 0; j < nWay; j++) {
-            probs[j] = Math.exp(logits.get(0).getFloat(j) - maxLogit);
-            sumExp += probs[j];
-        }
-
-        // 再算概率并找最大值
-        for (int j = 0; j < nWay; j++) {
-            probs[j] /= sumExp;
-            if (probs[j] > maxProb) {
-                maxProb = (float) probs[j];
-                predClass = j;
+        boolean transductive = config.adaptiveEnabled() && config.nIter() > 0;
+        NDArray prototypes = Prototypes.build(zs, ys, config.nWay());
+        NDArray activePrototypes = prototypes;
+        NDArray logits = null;
+        try {
+            if (transductive) {
+                activePrototypes = new AdaptivePrototypeUpdater(
+                        config.nIter(), config.alpha(), config.tau()).update(prototypes, zq);
             }
-            // 距离是 logits 除以 -scale (这里是 10.0)
-            dists[j] = -logits.get(0).getFloat(j) / 10.0;
+            logits = Prototypes.logits(zq, activePrototypes, SCALE);
+            float[] values = logits.toFloatArray();
+            int nWay = config.nWay();
+            if (values.length != nWay) {
+                throw new IllegalStateException("expected [1," + nWay + "] logits but got " + logits.getShape());
+            }
+
+            double maxLogit = Double.NEGATIVE_INFINITY;
+            for (float value : values) {
+                maxLogit = Math.max(maxLogit, value);
+            }
+            double[] probabilities = new double[nWay];
+            double[] distances = new double[nWay];
+            double sum = 0.0;
+            for (int c = 0; c < nWay; c++) {
+                probabilities[c] = Math.exp(values[c] - maxLogit);
+                sum += probabilities[c];
+                distances[c] = -values[c] / SCALE;
+            }
+            int predicted = 0;
+            for (int c = 0; c < nWay; c++) {
+                probabilities[c] /= sum;
+                if (probabilities[c] > probabilities[predicted]) {
+                    predicted = c;
+                }
+            }
+            return new EpisodeResult(predicted, yq[0], probabilities, distances, 0.0, transductive);
+        } finally {
+            if (logits != null) {
+                logits.close();
+            }
+            if (activePrototypes != prototypes) {
+                activePrototypes.close();
+            }
+            prototypes.close();
         }
-
-        int trueClass = yq.length > 0 ? yq[0] : -1;
-
-        // 清理临时变量
-        prototypes.close();
-        logits.close();
-
-        return new EpisodeResult(predClass, trueClass, probs, dists, 0.0, false);
     }
 }

@@ -1,112 +1,103 @@
 package fdcp.proto;
 
 import ai.djl.ndarray.NDArray;
-import ai.djl.ndarray.NDManager;
 
-/** 成员 4：高置信 query 的带门控、动量原型更新。 */
+/** 高置信 query 的带门控、动量原型更新。 */
 public final class AdaptivePrototypeUpdater {
     private final int nIter;
     private final double alpha;
     private final double tau;
 
     public AdaptivePrototypeUpdater(int nIter, double alpha, double tau) {
+        if (nIter < 0 || alpha < 0.0 || alpha > 1.0 || tau < 0.0 || tau > 1.0) {
+            throw new IllegalArgumentException("require nIter>=0, 0<=alpha<=1 and 0<=tau<=1");
+        }
         this.nIter = nIter;
         this.alpha = alpha;
         this.tau = tau;
     }
 
+    /** nIter=0 时返回输入原型；否则返回新数组，输入数组仍由调用方关闭。 */
     public NDArray update(NDArray prototypes, NDArray zq) {
         if (nIter == 0) {
             return prototypes;
         }
-
-        // 1. 计算 Logits
-        NDArray logits = Prototypes.logits(zq, prototypes, 10.0);
-        int qCount = (int) zq.getShape().get(0);
         int nWay = (int) prototypes.getShape().get(0);
-
-        // 2. Java 内部计算 Softmax
-        float[][] probsData = new float[qCount][nWay];
-        int[] predClasses = new int[qCount];
-        float[] maxProbs = new float[qCount];
-
-        for (int i = 0; i < qCount; i++) {
-            float maxLogit = -Float.MAX_VALUE;
-            for (int j = 0; j < nWay; j++) {
-                float val = logits.get(i).getFloat(j);
-                if (val > maxLogit) maxLogit = val;
-            }
-
-            float sumExp = 0.0f;
-            float maxProb = -1.0f;
-            int bestClass = -1;
-
-            for (int j = 0; j < nWay; j++) {
-                probsData[i][j] = (float) Math.exp(logits.get(i).getFloat(j) - maxLogit);
-                sumExp += probsData[i][j];
-            }
-
-            for (int j = 0; j < nWay; j++) {
-                probsData[i][j] /= sumExp;
-                if (probsData[i][j] > maxProb) {
-                    maxProb = probsData[i][j];
-                    bestClass = j;
-                }
-            }
-            maxProbs[i] = maxProb;
-            predClasses[i] = bestClass;
-        }
-
-        // 3. 获取特征维度 D
         int dim = (int) prototypes.getShape().get(1);
-
-        // 4. 准备一个二维浮点数组，承载更新后的所有原型 [N, D]
-        float[][] updatedProtoData = new float[nWay][dim];
-
-        for (int c = 0; c < nWay; c++) {
-            NDArray currentProto = prototypes.get(c);
-            NDArray sumQueryFeats = null;
-            int hitCount = 0;
-
-            for (int i = 0; i < qCount; i++) {
-                if (predClasses[i] == c && maxProbs[i] > tau) {
-                    NDArray qFeat = zq.get(i);
-                    if (sumQueryFeats == null) {
-                        sumQueryFeats = qFeat.duplicate();
-                    } else {
-                        NDArray temp = sumQueryFeats.add(qFeat);
-                        sumQueryFeats.close();
-                        sumQueryFeats = temp;
-                    }
-                    hitCount++;
-                }
-            }
-
-            NDArray targetProto;
-            if (hitCount > 0) {
-                NDArray meanQuery = sumQueryFeats.div(hitCount);
-                targetProto = currentProto.mul(1.0 - alpha).add(meanQuery.mul(alpha));
-                meanQuery.close();
-                sumQueryFeats.close();
-            } else {
-                targetProto = currentProto;
-            }
-
-            // 把更新后的这个类的原型数据，按位置存进 Java 二维数组
-            for (int d = 0; d < dim; d++) {
-                updatedProtoData[c][d] = targetProto.getFloat(d);
-            }
-
-            // 如果是我们新生成的原型，用完关掉它；如果是原对象就不关（因为外面要返回）
-            if (hitCount > 0) {
-                targetProto.close();
-            }
+        int qCount = (int) zq.getShape().get(0);
+        if (zq.getShape().get(1) != dim) {
+            throw new IllegalArgumentException("query/prototype feature dimensions differ");
         }
 
-        logits.close();
+        float[] protoFlat = prototypes.toFloatArray();
+        float[] query = zq.toFloatArray();
+        float[][] current = new float[nWay][dim];
+        for (int c = 0; c < nWay; c++) {
+            System.arraycopy(protoFlat, c * dim, current[c], 0, dim);
+        }
 
-        // 5. 用 NDManager 直接从 Java 二维数组生成并返回最终的 NDArray
-        NDManager manager = prototypes.getManager();
-        return manager.create(updatedProtoData);
+        for (int iteration = 0; iteration < nIter; iteration++) {
+            int[] predictions = new int[qCount];
+            double[] confidences = new double[qCount];
+            for (int i = 0; i < qCount; i++) {
+                double[] probabilities = probabilities(query, i * dim, current);
+                int best = 0;
+                for (int c = 1; c < nWay; c++) {
+                    if (probabilities[c] > probabilities[best]) {
+                        best = c;
+                    }
+                }
+                predictions[i] = best;
+                confidences[i] = probabilities[best];
+            }
+
+            float[][] next = new float[nWay][dim];
+            for (int c = 0; c < nWay; c++) {
+                double[] selectedSum = new double[dim];
+                int selected = 0;
+                for (int i = 0; i < qCount; i++) {
+                    if (predictions[i] == c && confidences[i] > tau) {
+                        selected++;
+                        for (int d = 0; d < dim; d++) {
+                            selectedSum[d] += query[i * dim + d];
+                        }
+                    }
+                }
+                for (int d = 0; d < dim; d++) {
+                    next[c][d] = current[c][d];
+                    if (selected > 0) {
+                        double queryMean = selectedSum[d] / selected;
+                        next[c][d] = (float) ((1.0 - alpha) * current[c][d] + alpha * queryMean);
+                    }
+                }
+            }
+            current = next;
+        }
+        return prototypes.getManager().create(current);
+    }
+
+    private static double[] probabilities(float[] query, int queryOffset, float[][] prototypes) {
+        int nWay = prototypes.length;
+        int dim = prototypes[0].length;
+        double[] logits = new double[nWay];
+        double max = Double.NEGATIVE_INFINITY;
+        for (int c = 0; c < nWay; c++) {
+            double distance = 0.0;
+            for (int d = 0; d < dim; d++) {
+                double diff = query[queryOffset + d] - prototypes[c][d];
+                distance += diff * diff;
+            }
+            logits[c] = -10.0 * distance;
+            max = Math.max(max, logits[c]);
+        }
+        double sum = 0.0;
+        for (int c = 0; c < nWay; c++) {
+            logits[c] = Math.exp(logits[c] - max);
+            sum += logits[c];
+        }
+        for (int c = 0; c < nWay; c++) {
+            logits[c] /= sum;
+        }
+        return logits;
     }
 }

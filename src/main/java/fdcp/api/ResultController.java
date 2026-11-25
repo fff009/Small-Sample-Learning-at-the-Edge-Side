@@ -10,7 +10,7 @@ public final class ResultController {
 
     /** GET /api/results/summary：各组实验准确率与偏移汇总。 */
     public String summary() {
-        return readOrEmpty("summary.jsonl", "{\"results\":[]}");
+        return readOrEmpty("summary.json", "{\"mock\":false,\"results\":[]}");
     }
 
     /** GET /api/results/curves：训练曲线。 */

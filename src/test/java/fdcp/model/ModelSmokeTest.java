@@ -107,11 +107,12 @@ class ModelSmokeTest {
         private final int numClasses;
         private final NDManager manager = NDManager.newBaseManager();
 
-        SyntheticDataset(int samples, int numClasses) {
-            this.numClasses = numClasses;
+        SyntheticDataset(int samples, int baseClasses) {
+            // 模拟 CUB：全局 ID 非连续且 numClasses 大于当前 base split 的类别数。
+            this.numClasses = 200;
             this.labels = new int[samples];
             for (int i = 0; i < samples; i++) {
-                labels[i] = i % numClasses;
+                labels[i] = 1 + (i % baseClasses) * 3;
             }
         }
 

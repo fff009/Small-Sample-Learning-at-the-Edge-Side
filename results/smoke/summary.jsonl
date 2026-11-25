@@ -1,0 +1,4 @@
+{"method":"baseline","shot":1,"seed":42,"episodes":2,"accuracyMean":0.0,"accuracyCi95":0.0,"shiftBefore":1.6240003485586394,"shiftAfter":1.6240003485586394}
+{"method":"calibrate","shot":1,"seed":42,"episodes":2,"accuracyMean":0.1,"accuracyCi95":0.19600000000000004,"shiftBefore":1.6240003485586394,"shiftAfter":1.9213357243210538}
+{"method":"calibrate_align","shot":1,"seed":42,"episodes":2,"accuracyMean":0.1,"accuracyCi95":0.19600000000000004,"shiftBefore":1.6240003485586394,"shiftAfter":1.9213357243210538}
+{"method":"adaptive","shot":1,"seed":42,"episodes":2,"accuracyMean":0.1,"accuracyCi95":0.19600000000000004,"shiftBefore":1.6240003485586394,"shiftAfter":1.9213357243210538}

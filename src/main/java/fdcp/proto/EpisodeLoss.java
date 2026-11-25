@@ -2,55 +2,82 @@ package fdcp.proto;
 
 import ai.djl.ndarray.NDArray;
 
-/** 成员 4：交叉熵 + lambda × 均值方差分布对齐正则。 */
+/** 交叉熵 + lambda × 均值方差分布对齐正则。 */
 public final class EpisodeLoss {
     public LossResult compute(NDArray logits, int[] queryLabels,
                               NDArray zs, NDArray zq, double lambda) {
-        // 1. Softmax 计算 (数值稳定版)
-        // 使用 max(1, true) 或者不用强转数组的写法
-        NDArray maxLogits = logits.max(new int[]{1}, true);
-        NDArray expLogits = logits.sub(maxLogits).exp();
-
-        // 求 sum 也改用另一种标准写法
-        NDArray sumExp = expLogits.sum(new int[]{1}, true);
-        NDArray softmax = expLogits.div(sumExp);
-
-        // 2. 手算交叉熵
-        int qCount = queryLabels.length;
-        double totalCE = 0.0;
-
+        int qCount = (int) logits.getShape().get(0);
+        int nWay = (int) logits.getShape().get(1);
+        if (queryLabels.length != qCount || qCount == 0) {
+            throw new IllegalArgumentException("query labels must be non-empty and match logits rows");
+        }
+        float[] values = logits.toFloatArray();
+        double crossEntropy = 0.0;
         for (int i = 0; i < qCount; i++) {
             int label = queryLabels[i];
-            // 取第 i 个样本，第 label 个类别的概率
-            float prob = softmax.get(i).getFloat(label);
-            // 防止 log(0) 导致 NaN
-            if (prob < 1e-7f) prob = 1e-7f;
-            totalCE += -Math.log(prob);
+            if (label < 0 || label >= nWay) {
+                throw new IllegalArgumentException("query label " + label + " outside 0.." + (nWay - 1));
+            }
+            double max = Double.NEGATIVE_INFINITY;
+            for (int c = 0; c < nWay; c++) {
+                max = Math.max(max, values[i * nWay + c]);
+            }
+            double sum = 0.0;
+            for (int c = 0; c < nWay; c++) {
+                sum += Math.exp(values[i * nWay + c] - max);
+            }
+            double logSumExp = max + Math.log(sum);
+            crossEntropy += logSumExp - values[i * nWay + label];
         }
-        double ceVal = totalCE / qCount;
+        crossEntropy /= qCount;
 
-        // 3. 对齐损失
-        double alignVal = 0.0;
-        if (lambda > 0) {
-            // mean(0) 在某些老版本中也有坑，这里改用 mean(new int[]{0})
-            NDArray meanS = zs.mean(new int[]{0});
-            NDArray meanQ = zq.mean(new int[]{0});
-            NDArray diff = meanS.sub(meanQ);
-            alignVal = diff.pow(2).sum().getFloat();
+        double alignment = lambda > 0.0 ? distributionAlignment(zs, zq) : 0.0;
+        return new LossResult(crossEntropy + lambda * alignment, crossEntropy, alignment);
+    }
 
-            meanS.close();
-            meanQ.close();
-            diff.close();
+    private static double distributionAlignment(NDArray zs, NDArray zq) {
+        int ns = (int) zs.getShape().get(0);
+        int nq = (int) zq.getShape().get(0);
+        int dim = (int) zs.getShape().get(1);
+        if (ns == 0 || nq == 0 || zq.getShape().get(1) != dim) {
+            throw new IllegalArgumentException("support/query must be non-empty and have the same dimension");
         }
-
-        // 释放
-        maxLogits.close();
-        expLogits.close();
-        sumExp.close();
-        softmax.close();
-
-        double total = ceVal + lambda * alignVal;
-        return new LossResult(total, ceVal, alignVal);
+        float[] support = zs.toFloatArray();
+        float[] query = zq.toFloatArray();
+        double[] meanS = new double[dim];
+        double[] meanQ = new double[dim];
+        for (int i = 0; i < ns; i++) {
+            for (int d = 0; d < dim; d++) {
+                meanS[d] += support[i * dim + d];
+            }
+        }
+        for (int i = 0; i < nq; i++) {
+            for (int d = 0; d < dim; d++) {
+                meanQ[d] += query[i * dim + d];
+            }
+        }
+        double alignment = 0.0;
+        for (int d = 0; d < dim; d++) {
+            meanS[d] /= ns;
+            meanQ[d] /= nq;
+            double meanDiff = meanS[d] - meanQ[d];
+            alignment += meanDiff * meanDiff;
+        }
+        for (int d = 0; d < dim; d++) {
+            double varS = 0.0;
+            double varQ = 0.0;
+            for (int i = 0; i < ns; i++) {
+                double diff = support[i * dim + d] - meanS[d];
+                varS += diff * diff;
+            }
+            for (int i = 0; i < nq; i++) {
+                double diff = query[i * dim + d] - meanQ[d];
+                varQ += diff * diff;
+            }
+            double varDiff = varS / ns - varQ / nq;
+            alignment += varDiff * varDiff;
+        }
+        return alignment;
     }
 
     public record LossResult(double total, double crossEntropy, double alignment) {

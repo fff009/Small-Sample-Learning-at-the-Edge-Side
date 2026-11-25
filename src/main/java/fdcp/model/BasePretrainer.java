@@ -3,7 +3,6 @@ package fdcp.model;
 import ai.djl.Model;
 import ai.djl.ndarray.NDArray;
 import ai.djl.ndarray.NDList;
-import ai.djl.ndarray.NDManager;
 import ai.djl.ndarray.types.DataType;
 import ai.djl.ndarray.types.Shape;
 import ai.djl.nn.Block;
@@ -93,10 +92,13 @@ public final class BasePretrainer implements AutoCloseable {
             throw new IllegalArgumentException("epochs must be positive");
         }
         int[] labels = trainSet.labels();
-        int numClasses = trainSet.numClasses();
         if (labels.length == 0) {
             throw new IllegalArgumentException("training split is empty");
         }
+        // Dataset.labels() 可能是 CUB 全局物种 ID（1..200）或其他非连续标签。
+        // 分类头只能使用当前 base split 中实际出现的类别，并映射为连续 0..C-1。
+        int[] classIds = Arrays.stream(labels).distinct().sorted().toArray();
+        int numClasses = classIds.length;
         if (numClasses <= 1) {
             throw new IllegalArgumentException("base split must contain at least 2 classes");
         }
@@ -128,7 +130,7 @@ public final class BasePretrainer implements AutoCloseable {
                     continue;
                 }
                 int[] indices = Arrays.copyOfRange(order, start, end);
-                double loss = trainBatch(trainSet, labels, numClasses, indices, imageSize);
+                double loss = trainBatch(trainSet, labels, classIds, indices, imageSize);
                 epochLoss += loss;
                 batches++;
                 globalBatch++;
@@ -160,7 +162,7 @@ public final class BasePretrainer implements AutoCloseable {
         closeResources();
     }
 
-    private double trainBatch(Dataset trainSet, int[] labels, int numClasses,
+    private double trainBatch(Dataset trainSet, int[] labels, int[] classIds,
                               int[] indices, int imageSize) {
         Batch batch = trainSet.load(indices);
         if (batch.images.getShape().dimension() != 4
@@ -173,18 +175,23 @@ public final class BasePretrainer implements AutoCloseable {
         }
         int[] groundTruth = new int[indices.length];
         for (int i = 0; i < indices.length; i++) {
-            groundTruth[i] = labels[indices[i]];
+            int globalLabel = labels[indices[i]];
+            int classifierLabel = Arrays.binarySearch(classIds, globalLabel);
+            if (classifierLabel < 0) {
+                batch.images.close();
+                throw new IllegalArgumentException("label " + globalLabel + " is outside base classes");
+            }
+            groundTruth[i] = classifierLabel;
         }
 
         try (NDArray images = batch.images;
-             NDArray normalized = normalize(embedder, images, trainer.getManager());
              NDArray labelArray = trainer.getManager().create(groundTruth)) {
             float lossValue;
             // 前向必须在 GradientCollector 内执行，否则 DJL 不会记录计算图。
-            try (GradientCollector collector = trainer.newGradientCollector()) {
-                NDList output = trainer.forward(new NDList(normalized));
+            try (GradientCollector collector = trainer.newGradientCollector();
+                 NDList output = trainer.forward(new NDList(images))) {
                 NDArray logits = output.singletonOrThrow();
-                try (NDArray target = labelArray.oneHot(numClasses).toType(DataType.FLOAT32, false);
+                try (NDArray target = labelArray.oneHot(classIds.length).toType(DataType.FLOAT32, false);
                      NDArray loss = logits.logSoftmax(1)
                              .mul(target)
                              .sum(new int[]{1})
@@ -221,16 +228,6 @@ public final class BasePretrainer implements AutoCloseable {
         }
         if (embedder instanceof SimpleConvEmbedder simpleConv) {
             return simpleConv.block();
-        }
-        throw new IllegalArgumentException("unsupported embedder: " + embedder.getClass().getName());
-    }
-
-    private static NDArray normalize(Embedder embedder, NDArray images, NDManager manager) {
-        if (embedder instanceof ResNet12Embedder resNet12) {
-            return resNet12.normalize(images, manager);
-        }
-        if (embedder instanceof SimpleConvEmbedder simpleConv) {
-            return simpleConv.normalize(images, manager);
         }
         throw new IllegalArgumentException("unsupported embedder: " + embedder.getClass().getName());
     }
