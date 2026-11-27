@@ -16,6 +16,7 @@ import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 import java.util.Properties;
 
 /**
@@ -43,6 +44,11 @@ public final class ModelIO {
         if (!Double.isFinite(alignLambda) || alignLambda < 0.0) {
             throw new IllegalArgumentException("alignLambda must be finite and non-negative");
         }
+        save(model, directory, Map.of("training.alignLambda", Double.toString(alignLambda)));
+    }
+
+    /** 由 BasePretrainer 提供本次实际训练配置；不新增公共配置类型。 */
+    void save(Embedder model, Path directory, Map<String, String> trainingProperties) {
         Block block = blockOf(model);
         if (!block.isInitialized()) {
             throw new IllegalStateException(
@@ -58,13 +64,13 @@ public final class ModelIO {
             properties.setProperty("model.formatVersion", FORMAT_VERSION);
             properties.setProperty("model.type", modelTypeOf(model));
             properties.setProperty("model.featureDim", Integer.toString(model.dim()));
-            properties.setProperty("training.alignLambda", Double.toString(alignLambda));
             properties.setProperty("preprocess.resizeMode", resizeModeOf(model));
             properties.setProperty("preprocess.imageSize", Integer.toString(imageSizeOf(model)));
             properties.setProperty("preprocess.mean", joinFloats(meanOf(model)));
             properties.setProperty("preprocess.std", joinFloats(stdOf(model)));
+            trainingProperties.forEach(properties::setProperty);
             try (OutputStream out = Files.newOutputStream(directory.resolve(CONFIG_FILE))) {
-                properties.store(out, "FDCP CUB model parameters and preprocessing");
+                properties.store(out, "FDCP CUB model, training and preprocessing configuration");
             }
         } catch (IOException e) {
             throw new UncheckedIOException("failed to save model to " + directory, e);

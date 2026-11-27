@@ -22,6 +22,8 @@ import fdcp.data.Batch;
 import fdcp.data.Dataset;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
 
@@ -163,11 +165,23 @@ public final class BasePretrainer implements AutoCloseable {
         trainAndSave(trainSet, epochs, outputDirectory, 0.0);
     }
 
-    /** 训练并保存模型，同时在 model.properties 中记录实际使用的 alignLambda。 */
+    /** 训练并保存模型，同时记录本次实际使用的训练配置和 base 数据规模。 */
     public void trainAndSave(Dataset trainSet, int epochs, Path outputDirectory,
                              double alignLambda) {
         train(trainSet, epochs, alignLambda);
-        new ModelIO().save(embedder, outputDirectory, alignLambda);
+        int[] labels = trainSet.labels();
+        Map<String, String> trainingProperties = new LinkedHashMap<>();
+        trainingProperties.put("training.epochs", Integer.toString(epochs));
+        trainingProperties.put("training.batchSize", Integer.toString(batchSize));
+        trainingProperties.put("training.learningRate", Float.toString(learningRate));
+        trainingProperties.put("training.momentum", Float.toString(momentum));
+        trainingProperties.put("training.weightDecay", Float.toString(weightDecay));
+        trainingProperties.put("training.seed", Long.toString(seed));
+        trainingProperties.put("training.alignLambda", Double.toString(alignLambda));
+        trainingProperties.put("training.baseClasses",
+                Integer.toString(Arrays.stream(labels).distinct().toArray().length));
+        trainingProperties.put("training.samples", Integer.toString(labels.length));
+        new ModelIO().save(embedder, outputDirectory, trainingProperties);
     }
 
     /** 训练后的特征提取器；调用 {@link #close()} 之后参数失效。 */

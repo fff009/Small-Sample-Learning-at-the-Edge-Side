@@ -12,8 +12,10 @@ import ai.djl.ndarray.types.Shape;
 import fdcp.data.Batch;
 import fdcp.data.Dataset;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Properties;
 import java.util.Random;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -55,6 +57,20 @@ class ModelSmokeTest {
             trainer.trainAndSave(dataset, 1, directory);
             assertTrue(Files.isRegularFile(directory.resolve("params.bin")));
             assertTrue(Files.isRegularFile(directory.resolve("model.properties")));
+
+            Properties properties = new Properties();
+            try (InputStream input = Files.newInputStream(directory.resolve("model.properties"))) {
+                properties.load(input);
+            }
+            assertEquals("1", properties.getProperty("training.epochs"));
+            assertEquals("4", properties.getProperty("training.batchSize"));
+            assertEquals("0.05", properties.getProperty("training.learningRate"));
+            assertEquals("0.9", properties.getProperty("training.momentum"));
+            assertEquals("0.0", properties.getProperty("training.weightDecay"));
+            assertEquals("7", properties.getProperty("training.seed"));
+            assertEquals("0.0", properties.getProperty("training.alignLambda"));
+            assertEquals("4", properties.getProperty("training.baseClasses"));
+            assertEquals("16", properties.getProperty("training.samples"));
 
             NDArray probe = deterministicImages(manager);
             float[] expected;
