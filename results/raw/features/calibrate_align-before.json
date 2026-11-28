@@ -1,0 +1,21 @@
+{
+  "method":"calibrate_align",
+  "stage":"before",
+  "points": [
+    {"x":-0.646731,"y":-0.537707,"kind":"support","label":0},
+    {"x":-2.449773,"y":0.864401,"kind":"support","label":1},
+    {"x":-1.421612,"y":2.108559,"kind":"support","label":2},
+    {"x":-0.608921,"y":-2.596760,"kind":"support","label":3},
+    {"x":3.981548,"y":-0.136820,"kind":"support","label":4},
+    {"x":-0.673058,"y":-1.364969,"kind":"query","label":0},
+    {"x":2.175270,"y":1.049104,"kind":"query","label":1},
+    {"x":1.323585,"y":2.721340,"kind":"query","label":2},
+    {"x":0.289403,"y":-0.746877,"kind":"query","label":3},
+    {"x":-0.824220,"y":-1.061943,"kind":"query","label":4},
+    {"x":-0.646731,"y":-0.537707,"kind":"prototype","label":0},
+    {"x":-2.449773,"y":0.864401,"kind":"prototype","label":1},
+    {"x":-1.421612,"y":2.108559,"kind":"prototype","label":2},
+    {"x":-0.608921,"y":-2.596760,"kind":"prototype","label":3},
+    {"x":3.981548,"y":-0.136820,"kind":"prototype","label":4}
+  ]
+}

@@ -1,0 +1,3 @@
+{"method":"baseline","shot":1,"seed":43,"episodes":200,"accuracyMean":0.29500000000000015,"accuracyCi95":0.028601208815863765,"shiftBefore":24.072925556465776,"shiftAfter":24.072925556465776}
+{"method":"calibrate","shot":1,"seed":43,"episodes":200,"accuracyMean":0.30600000000000016,"accuracyCi95":0.028866250433167654,"shiftBefore":24.072925556465776,"shiftAfter":45.39265359823694}
+{"method":"adaptive","shot":1,"seed":43,"episodes":200,"accuracyMean":0.30600000000000016,"accuracyCi95":0.028866250433167654,"shiftBefore":24.072925556465776,"shiftAfter":45.39265359823694}
