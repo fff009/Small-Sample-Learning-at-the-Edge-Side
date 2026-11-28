@@ -59,6 +59,12 @@ public final class ApiServer implements AutoCloseable {
     }
 
     private void handlePost(HttpExchange exchange, BodyHandler handler) throws IOException {
+        addCors(exchange);
+        if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
+            exchange.sendResponseHeaders(204, -1);
+            exchange.close();
+            return;
+        }
         if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
             sendJson(exchange, 405, "{\"error\":\"METHOD_NOT_ALLOWED\"}");
             return;
