@@ -243,8 +243,7 @@ public final class DemoController implements AutoCloseable {
     }
 
     private static String number(double value) {
-        return String.format(java.util.Locale.ROOT, "%.6f",
-                Double.isFinite(value) ? value : 0.0);
+        return Double.toString(Double.isFinite(value) ? value : 0.0);
     }
 
     private static String quote(String value) {

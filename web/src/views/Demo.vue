@@ -98,15 +98,21 @@
         <el-table-column label="局部类别" width="100">
           <template #default="scope">{{ prediction.candidates.indexOf(scope.row) + 1 }}</template>
         </el-table-column>
-        <el-table-column label="概率" min-width="210">
+        <el-table-column label="概率" width="150">
+          <template #default="scope">{{ formatProbability(scope.row.probability) }}</template>
+        </el-table-column>
+        <el-table-column label="原型距离（越短越相似）" min-width="260">
           <template #default="scope">
-            <el-progress :percentage="scope.row.probability * 100" :stroke-width="12" />
+            <el-progress
+              :percentage="distancePercentage(scope.row.distance)"
+              :stroke-width="14"
+              :color="scope.row.globalId === prediction.predictedGlobalId ? '#67c23a' : '#409eff'"
+              :format="() => Number(scope.row.distance).toFixed(2)"
+            />
           </template>
         </el-table-column>
-        <el-table-column label="原型距离" width="120">
-          <template #default="scope">{{ Number(scope.row.distance).toFixed(4) }}</template>
-        </el-table-column>
       </el-table>
+      <div class="probability-note">极小概率使用科学计数法；距离条越短，表示 query 与该类别原型越相似。</div>
     </div>
   </div>
 </template>
@@ -173,6 +179,19 @@ function supportSpecies(index) {
   const globalId = episode.value.supportGlobalLabels[index]
   return prediction.value.candidates.find(c => c.globalId === globalId)?.speciesName || `物种 ${globalId}`
 }
+
+function formatProbability(value) {
+  const probability = Number(value)
+  if (!Number.isFinite(probability)) return '-'
+  if (probability > 0 && probability < 0.001) return probability.toExponential(3)
+  return `${(probability * 100).toFixed(2)}%`
+}
+
+function distancePercentage(value) {
+  const distances = prediction.value?.candidates?.map(c => Number(c.distance)) || []
+  const maximum = Math.max(...distances)
+  return maximum > 0 ? Math.max(2, (Number(value) / maximum) * 100) : 100
+}
 </script>
 
 <style scoped>
@@ -205,5 +224,6 @@ function supportSpecies(index) {
 .metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 18px 0; }
 .metrics div { background: rgba(255,255,255,.04); padding: 14px; border-radius: 8px; display: flex; flex-direction: column; gap: 6px; }
 .metrics span { color: var(--el-text-color-secondary); font-size: 12px; }
+.probability-note { margin-top: 12px; color: var(--el-text-color-secondary); font-size: 12px; }
 @media (max-width: 900px) { .workspace { grid-template-columns: 1fr; } .metrics { grid-template-columns: 1fr 1fr; } }
 </style>
