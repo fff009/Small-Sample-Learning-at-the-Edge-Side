@@ -21,8 +21,10 @@ import ai.djl.util.PairList;
 import fdcp.data.Batch;
 import fdcp.data.Dataset;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
@@ -54,6 +56,7 @@ public final class BasePretrainer implements AutoCloseable {
     private final float weightDecay;
     private final long seed;
     private final int logEveryNBatches;
+    private final List<TrainingCurvePoint> trainingCurve = new ArrayList<>();
     private Model model;
     private Trainer trainer;
 
@@ -119,6 +122,7 @@ public final class BasePretrainer implements AutoCloseable {
         int imageSize = imageSizeOf(embedder);
 
         closeResources();
+        trainingCurve.clear();
         model = Model.newInstance(MODEL_NAME);
         model.setBlock(new TrainableBlock(blockOf(embedder), numClasses));
         DefaultTrainingConfig trainingConfig =
@@ -135,6 +139,8 @@ public final class BasePretrainer implements AutoCloseable {
         for (int epoch = 1; epoch <= epochs; epoch++) {
             int[] order = shuffledIndices(labels.length, random);
             double epochLoss = 0.0;
+            int epochCorrect = 0;
+            int epochSamples = 0;
             int batches = 0;
             int globalBatch = 0;
             for (int start = 0; start < order.length; start += batchSize) {
@@ -144,19 +150,26 @@ public final class BasePretrainer implements AutoCloseable {
                     continue;
                 }
                 int[] indices = Arrays.copyOfRange(order, start, end);
-                double loss = trainBatch(trainSet, labels, classIds, indices, imageSize, alignLambda);
-                epochLoss += loss;
+                BatchMetrics metrics = trainBatch(
+                        trainSet, labels, classIds, indices, imageSize, alignLambda);
+                epochLoss += metrics.loss();
+                epochCorrect += metrics.correct();
+                epochSamples += indices.length;
                 batches++;
                 globalBatch++;
                 if (logEveryNBatches > 0 && globalBatch % logEveryNBatches == 0) {
                     System.out.printf("epoch %d/%d batch %d loss %.4f%n",
-                            epoch, epochs, globalBatch, loss);
+                            epoch, epochs, globalBatch, metrics.loss());
                 }
             }
             if (batches == 0) {
                 throw new IllegalStateException("no batch with at least 2 samples was trained");
             }
-            System.out.printf("epoch %d/%d mean loss %.4f%n", epoch, epochs, epochLoss / batches);
+            double meanLoss = epochLoss / batches;
+            double trainAccuracy = epochSamples == 0 ? 0.0 : (double) epochCorrect / epochSamples;
+            trainingCurve.add(new TrainingCurvePoint(epoch, meanLoss, trainAccuracy));
+            System.out.printf("epoch %d/%d mean loss %.4f train accuracy %.2f%%%n",
+                    epoch, epochs, meanLoss, trainAccuracy * 100.0);
         }
     }
 
@@ -184,6 +197,11 @@ public final class BasePretrainer implements AutoCloseable {
         new ModelIO().save(embedder, outputDirectory, trainingProperties);
     }
 
+    /** 每轮真实的 base 训练损失和分类准确率，训练准确率为 0..1。 */
+    public List<TrainingCurvePoint> trainingCurve() {
+        return List.copyOf(trainingCurve);
+    }
+
     /** 训练后的特征提取器；调用 {@link #close()} 之后参数失效。 */
     public Embedder embedder() {
         return embedder;
@@ -194,8 +212,8 @@ public final class BasePretrainer implements AutoCloseable {
         closeResources();
     }
 
-    private double trainBatch(Dataset trainSet, int[] labels, int[] classIds,
-                              int[] indices, int imageSize, double alignLambda) {
+    private BatchMetrics trainBatch(Dataset trainSet, int[] labels, int[] classIds,
+                                    int[] indices, int imageSize, double alignLambda) {
         Batch batch = trainSet.load(indices);
         if (batch.images.getShape().dimension() != 4
                 || batch.images.getShape().get(1) != 3
@@ -224,6 +242,7 @@ public final class BasePretrainer implements AutoCloseable {
                      datasetImages.toFloatArray(), datasetImages.getShape());
              NDArray labelArray = batchManager.create(groundTruth)) {
             float lossValue;
+            float[] logitsValues;
             // 前向必须在 GradientCollector 内执行，否则 DJL 不会记录计算图。
             try (GradientCollector collector = trainer.newGradientCollector();
                  NDList output = trainer.forward(new NDList(images))) {
@@ -250,9 +269,23 @@ public final class BasePretrainer implements AutoCloseable {
                         lossValue = classificationLoss.toFloatArray()[0];
                     }
                 }
+                logitsValues = logits.toFloatArray();
             }
             trainer.step();
-            return lossValue;
+            int correct = 0;
+            for (int row = 0; row < groundTruth.length; row++) {
+                int predicted = 0;
+                for (int c = 1; c < classIds.length; c++) {
+                    if (logitsValues[row * classIds.length + c]
+                            > logitsValues[row * classIds.length + predicted]) {
+                        predicted = c;
+                    }
+                }
+                if (predicted == groundTruth[row]) {
+                    correct++;
+                }
+            }
+            return new BatchMetrics(lossValue, correct);
         }
     }
 
@@ -325,6 +358,12 @@ public final class BasePretrainer implements AutoCloseable {
             }
             return new Shape(featureMap.get(0), featureMap.get(1));
         }
+    }
+
+    public record TrainingCurvePoint(int epoch, double trainLoss, double trainAccuracy) {
+    }
+
+    private record BatchMetrics(double loss, int correct) {
     }
 
     private static void requireTrainable(Embedder embedder) {

@@ -52,6 +52,8 @@ public final class Cub200Experiment {
             case "train" -> train(options);
             case "stats" -> estimateStats(options);
             case "eval" -> evaluate(options);
+            case "serve" -> serve(options);
+            case "features" -> exportFeatures(options);
             default -> {
                 printUsage();
                 throw new IllegalArgumentException("unknown command: " + command);
@@ -93,8 +95,54 @@ public final class Cub200Experiment {
                      embedder, batchSize, learningRate, BasePretrainer.DEFAULT_MOMENTUM,
                      BasePretrainer.DEFAULT_WEIGHT_DECAY, options.longValue("seed", 42L), 20)) {
             trainer.trainAndSave(trainSet, epochs, modelDir, alignLambda);
+            Path curveFile = modelDir.resolve("training-curve.json");
+            writeTrainingCurves(curveFile, trainer.trainingCurve(), alignLambda);
+            System.out.println("Saved training curve: " + curveFile);
         }
         System.out.println("Saved base-trained model: " + modelDir);
+    }
+
+    private static void writeTrainingCurves(Path file, List<BasePretrainer.TrainingCurvePoint> curve,
+                                            double alignLambda) throws IOException {
+        StringBuilder json = new StringBuilder("{\"curves\":[");
+        String method = alignLambda > 0.0 ? "calibrate_align" : "base";
+        for (int i = 0; i < curve.size(); i++) {
+            BasePretrainer.TrainingCurvePoint point = curve.get(i);
+            if (i > 0) {
+                json.append(',');
+            }
+            json.append("{\"method\":\"").append(method).append("\",")
+                    .append("\"epoch\":").append(point.epoch()).append(',')
+                    .append("\"trainLoss\":").append(String.format(java.util.Locale.ROOT, "%.8f", point.trainLoss()))
+                    .append(",\"trainAccuracy\":")
+                    .append(String.format(java.util.Locale.ROOT, "%.8f", point.trainAccuracy()))
+                    .append('}');
+        }
+        json.append("]}\n");
+        Files.writeString(file, json.toString(), StandardCharsets.UTF_8);
+    }
+
+    private static void serve(Options options) throws Exception {
+        Path alignedModel = options.path("align-model-dir", "checkpoints/simpleconv-base-align-e30");
+        Path alignedStats = options.path("align-stats-file", "cache/base-stats-simpleconv-align-e30.json");
+        ApiServerLauncher.serve(
+                options.path("cub-root", DEFAULT_CUB_ROOT.toString()),
+                options.path("splits", DEFAULT_SPLITS.toString()),
+                options.path("model-dir", "checkpoints/simpleconv-base-e30"),
+                options.path("stats-file", "cache/base-stats-simpleconv-e30.json"),
+                alignedModel, alignedStats,
+                options.path("results-dir", "results/raw"),
+                options.integer("port", 8080));
+    }
+
+    private static void exportFeatures(Options options) throws Exception {
+        FeatureExportExperiment.export(
+                options.path("cub-root", DEFAULT_CUB_ROOT.toString()),
+                options.path("splits", DEFAULT_SPLITS.toString()),
+                options.path("model-dir", "checkpoints/simpleconv-base-e30"),
+                options.path("stats-file", "cache/base-stats-simpleconv-e30.json"),
+                options.configPaths("configs", DEFAULT_CONFIGS),
+                options.path("output-dir", "results/raw"));
     }
 
     private static void estimateStats(Options options) throws Exception {
@@ -146,6 +194,7 @@ public final class Cub200Experiment {
         Path statsFile = options.path("stats-file", "cache/base-stats.json");
         Path output = options.path("output", "results/raw");
         int episodeOverride = options.integer("episodes", 0);
+        long seedOverride = options.longValue("seed", -1L);
         String codeVersion = options.value("code-version", "working-tree");
         double trainedAlignLambda = new ModelIO().trainingAlignLambda(modelDir);
         System.out.printf("Model training.alignLambda=%.4f%n", trainedAlignLambda);
@@ -164,6 +213,9 @@ public final class Cub200Experiment {
                 RunConfig config = new Config().load(configPath);
                 if (episodeOverride > 0) {
                     config = withEpisodes(config, episodeOverride);
+                }
+                if (seedOverride >= 0) {
+                    config = withSeed(config, seedOverride);
                 }
                 String method = methodOf(configPath);
                 Calibrator calibrator = config.calibrationEnabled()
@@ -237,6 +289,12 @@ public final class Cub200Experiment {
                 config.nIter(), config.adaptiveEnabled());
     }
 
+    private static RunConfig withSeed(RunConfig config, long seed) {
+        return new RunConfig(config.nWay(), config.kShot(), config.qQuery(), config.episodes(), seed,
+                config.calibrationEnabled(), config.alpha(), config.alignLambda(), config.tau(),
+                config.nIter(), config.adaptiveEnabled());
+    }
+
     private static String methodOf(Path configPath) {
         String name = configPath.getFileName().toString();
         return name.endsWith(".json") ? name.substring(0, name.length() - 5) : name;
@@ -287,6 +345,12 @@ public final class Cub200Experiment {
                   stats --model-dir checkpoints/simpleconv --stats-file cache/base-stats.json [--limit 128]
                   eval  --model-dir checkpoints/simpleconv --stats-file cache/base-stats.json \
                         [--configs configs/baseline.json] [--episodes 2] [--output results/smoke]
+                  features --model-dir checkpoints/simpleconv-base-e30 \
+                        --stats-file cache/base-stats-simpleconv-e30.json --output-dir results/raw
+                  serve --model-dir checkpoints/simpleconv-base-e30 \
+                        --stats-file cache/base-stats-simpleconv-e30.json \
+                        --align-model-dir checkpoints/simpleconv-base-align-e30 \
+                        --align-stats-file cache/base-stats-simpleconv-align-e30.json --port 8080
 
                 Options:
                   --cub-root data/CUB_200_2011/CUB_200_2011
@@ -341,6 +405,16 @@ public final class Cub200Experiment {
 
         double number(String key, double fallback) {
             return Double.parseDouble(value(key, Double.toString(fallback)));
+        }
+
+        List<Path> configPaths(String key, String fallback) {
+            List<Path> paths = new ArrayList<>();
+            for (String item : value(key, fallback).split(",")) {
+                if (!item.isBlank()) {
+                    paths.add(Path.of(item.trim()));
+                }
+            }
+            return paths;
         }
 
         boolean flag(String key) {

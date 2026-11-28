@@ -227,6 +227,15 @@ public final class Cub200Dataset implements Dataset, AutoCloseable {
         return new Batch(images, batchLabels);
     }
 
+    /** 返回数据样本对应的原始 CUB 图片，供本地演示接口读取。 */
+    public Path imagePath(int index) {
+        if (index < 0 || index >= labels.length) {
+            throw new IllegalArgumentException(
+                    "sample index " + index + " out of range 0.." + (labels.length - 1));
+        }
+        return imagesDir.resolve(imagePaths[index]).normalize();
+    }
+
     @Override
     public int[] labels() {
         return labels.clone();

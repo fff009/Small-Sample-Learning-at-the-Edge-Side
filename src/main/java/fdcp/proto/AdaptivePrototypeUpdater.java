@@ -3,7 +3,7 @@ package fdcp.proto;
 import ai.djl.ndarray.NDArray;
 
 /** 高置信 query 的带门控、动量原型更新。 */
-public final class  AdaptivePrototypeUpdater {
+public final class AdaptivePrototypeUpdater {
     private final int nIter;
     private final double alpha;
     private final double tau;

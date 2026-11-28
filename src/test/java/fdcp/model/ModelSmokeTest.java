@@ -55,6 +55,11 @@ class ModelSmokeTest {
                      new SimpleConvEmbedder(32), 4, 0.05f, 0.9f, 0.0f, 7L, 0)) {
 
             trainer.trainAndSave(dataset, 1, directory);
+            assertEquals(1, trainer.trainingCurve().size());
+            BasePretrainer.TrainingCurvePoint point = trainer.trainingCurve().get(0);
+            assertEquals(1, point.epoch());
+            assertTrue(Double.isFinite(point.trainLoss()));
+            assertTrue(point.trainAccuracy() >= 0.0 && point.trainAccuracy() <= 1.0);
             assertTrue(Files.isRegularFile(directory.resolve("params.bin")));
             assertTrue(Files.isRegularFile(directory.resolve("model.properties")));
 

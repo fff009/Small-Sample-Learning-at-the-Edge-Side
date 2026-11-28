@@ -41,7 +41,7 @@
     <div class="card" style="padding: 16px 22px;">
       <div class="legend-note">
         <strong>图例说明：</strong> 颜色映射不同类别 (label 0..N-1)，形状映射点类型 (kind)。
-        后端需分别返回 stage=before 和 stage=after 两组 features 数据；当前展示 mock。
+        {{ isMock ? '当前展示 mock。' : '当前为真实 Episode；before/after 分别拟合 PCA，仅比较相对聚集，不直接比较坐标数值。' }}
       </div>
     </div>
   </div>
@@ -51,7 +51,7 @@
 import { ref, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import * as echarts from 'echarts'
-import { fetchFeatures } from '@/api'
+import { fetchFeatures, isMock } from '@/api'
 import { getChartTheme, getChartColors } from '@/utils/theme.js'
 
 const method = ref('calibrate')

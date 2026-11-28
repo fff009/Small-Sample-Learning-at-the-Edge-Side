@@ -21,6 +21,11 @@ const USE_MOCK = BASE === 'mock'
 
 export const isMock = USE_MOCK
 
+export function resolveApiUrl(path) {
+  if (!path || /^https?:\/\//.test(path)) return path
+  return `${USE_MOCK ? '' : (BASE || '')}${path}`
+}
+
 const http = axios.create({ baseURL: USE_MOCK ? '' : BASE })
 
 http.interceptors.response.use(

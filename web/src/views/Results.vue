@@ -1,7 +1,7 @@
 <template>
   <div class="results-page">
     <div class="page-title">实验结果看板</div>
-    <div class="page-subtitle">四组方法 × 多种 shot 的对照实验汇总</div>
+    <div class="page-subtitle">四组方法 × 200 Episodes 的真实对照实验{{ isMock ? '（Mock 预览）' : '' }}</div>
 
     <div class="card">
       <div class="card-title">准确率汇总</div>
@@ -55,7 +55,7 @@ import { ref, computed, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { ArrowRight } from '@element-plus/icons-vue'
 import * as echarts from 'echarts'
-import { fetchSummary, fetchCurves } from '@/api'
+import { fetchSummary, fetchCurves, isMock } from '@/api'
 import { getChartTheme, getChartColors } from '@/utils/theme.js'
 
 const loading = ref(true)
@@ -123,7 +123,7 @@ function renderBar() {
     grid: { left: 80, right: 40, top: 40, bottom: 40 },
     xAxis: {
       type: 'category',
-      data: s.map(d => d.method),
+      data: s.map(d => `${d.method} (seed ${d.seed})`),
       axisLine: { lineStyle: { color: colors.line } },
       axisLabel: { color: colors.label }
     },
